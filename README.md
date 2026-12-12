@@ -17,6 +17,8 @@ This repository now acts as a monorepo for three complementary flows that all re
 
 UV is configured (via `uv.toml`) to keep its cache in `.uv/cache`, ensuring everything lives inside the repo; the `.uv/` directory is ignored by git.
 
+`.python-version` pins Python 3.11, because torch 2.4.1 ships wheels only for Python 3.10 to 3.12. uv picks it up automatically and downloads 3.11 if it isn't installed.
+
 ## Pre-commit + linting
 
 We gate merges with a `pre-commit` job that runs the standard formatting hooks plus `ruff` and `pyrefly` type checking. Run these locally before pushing:
