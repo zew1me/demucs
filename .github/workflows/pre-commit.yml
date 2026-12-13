@@ -32,8 +32,8 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        # torch 2.4.1 does not ship wheels for the runner's default Python.
-        run: uv sync --locked --python 3.11 --all-groups
+        # .python-version pins 3.11: torch 2.4.1 has no wheels for the runner's default Python.
+        run: uv sync --locked --all-groups
 
       - name: Cache pre-commit hook environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
