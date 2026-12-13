@@ -4,7 +4,7 @@
 The repo now houses three distinct workflows that all rely on the root-level `pyproject.toml` / `uv.lock`:
 - `local-run/` – documentation plus a scratch space where stems land (`separations/`). No Python deps live here anymore.
 - `runpod-worker/` – Docker context for the GPU worker (`Dockerfile`, `handler.py`, `runpod.yaml`, `requirements.txt`). Nothing else should bleed into this folder.
-- `client/` – Python module (`client/__init__.py`, `runpod_client.py`) that exposes the `runpod-demucs` CLI via the root project scripts table.
+- `client/` – Python module (`client/__init__.py`, `runpod_client.py`, `analyze.py`) that exposes the `runpod-demucs` and `demucs-analyze` CLIs via the root project scripts table. Its unit tests live in `client/tests/`.
 Top-level docs (`README.md`, `AGENTS.md`) describe how the pieces interact; avoid adding executable code directly in the repo root outside of the shared `pyproject`. UV’s cache is redirected to `.uv/cache` via `uv.toml`, and the entire `.uv/` directory stays untracked.
 Use the `uv` CLI (`uv add`, `uv remove`, `uv lock`, etc.) to modify dependencies and lockfiles whenever possible rather than editing `pyproject.toml` or `uv.toml` by hand.
 
@@ -14,11 +14,13 @@ Use the `uv` CLI (`uv add`, `uv remove`, `uv lock`, etc.) to modify dependencies
 - `cd runpod-worker && docker build -t demucs-worker .`: ensure Docker contexts build cleanly; RunPod performs the same operation server-side.
 - `docker run --rm -e RUNPOD_TEST=1 demucs-worker`: lightweight smoke test that the handler imports (the actual event loop only triggers inside RunPod, but this surfaces import/runtime errors early).
 - `uv sync && RUNPOD_API_KEY=... RUNPOD_ENDPOINT_ID=... uv run runpod-demucs --input-file ~/Downloads/song.wav`: confirms the CLI can talk to a deployed endpoint and decode stems locally.
+- `uv run demucs-analyze ~/Downloads/song.wav`: prints tempo, key, and downbeat estimates as JSON for one audio file or one song's stem directory; it writes no files.
+- `uv run python -m unittest discover -s client/tests`: runs the offline client tests (synthetic audio, no network or GPU).
 - `uv run pre-commit install && uv run pre-commit run --all-files`: hydrate git hooks + mirror the CI lint/type-check step (trailing whitespace, EOF fixes, Ruff, Pyrefly). Required before opening a PR; GitHub gate named **pre-commit** must pass before merging to `master`.
 
 ### Pre-commit workflow expectations
 
-- Hooks live at the repo root in `.pre-commit-config.yaml` and run Ruff plus Pyrefly (type checking the entire repo). GitHub Actions runs `uv run pre-commit run --all-files` on every push/PR and is required for merges.
+- Hooks live at the repo root in `.pre-commit-config.yaml` and run Ruff plus Pyrefly (type checking the entire repo). GitHub Actions runs `uv run pre-commit run --all-files` on every push/PR, then the `client/tests` unit tests in the same **pre-commit** job, which is required for merges.
 - When authoring code, install hooks once via `uv run pre-commit install` so `git commit` enforces them locally; use `uv run pre-commit run --all-files` prior to opening a PR to catch failures earlier. For quick spot-checks, `uv run pre-commit run --files path/to/file.py` targets only the files you just edited.
 - If Pyrefly blocks your commit, address the typing issue (do not skip the hook). When editing worker-only files that import `runpod`, guard imports as in `runpod-worker/handler.py` so Pyrefly can type-check without that dependency installed locally.
 - Workflow-specific notes:
@@ -34,7 +36,7 @@ Use the `uv` CLI (`uv add`, `uv remove`, `uv lock`, etc.) to modify dependencies
 ## Testing Guidelines
 - `local-run/`: use a short WAV inside `~/Downloads/` and confirm four stems populate `local-run/separations/<timestamp>/htdemucs/...`.
 - `runpod-worker/`: for now manual smoke tests are sufficient—`docker run` should finish without stack traces. If you add complex logic, create fixtures under `runpod-worker/tests/` and run `pytest` before cutting a release.
-- `client/`: add unit tests under `client/tests/` as the CLI grows; follow `test_<module>.py` naming. Until tests exist, exercise the CLI against a staging endpoint and capture the exact command in PR descriptions.
+- `client/`: add unit tests under `client/tests/` as the CLI grows; follow `test_<module>.py` naming and the stdlib `unittest` runner that CI uses. `test_analyze.py` covers `demucs-analyze` with synthetic audio. Code without tests, such as the RunPod calls in `runpod_client.py`, still needs a run against a staging endpoint, with the exact command in the PR description.
 - Keep fixtures under 10 seconds of audio to keep CI quick if automated tests are added later.
 
 ## Commit & Pull Request Guidelines
