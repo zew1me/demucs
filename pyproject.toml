@@ -13,9 +13,12 @@ dependencies = [
     "typer>=0.12.3",
     "dynaconf>=3.2",
     "boto3>=1.42.34",
+    "librosa>=0.11,<0.12",
+    "numpy>=1.24",
 ]
 
 [project.scripts]
+demucs-analyze = "client.analyze:main"
 runpod-demucs = "client.runpod_client:app"
 
 [tool.uv]
