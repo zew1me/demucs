@@ -32,15 +32,25 @@ def _decode_base64(blob: str) -> bytes:
     return base64.b64decode("".join(blob.split()), validate=True)
 
 
+def _stem_filename(stem_name: str, value: Any) -> str:
+    filename = value.get("filename") if isinstance(value, Mapping) else None
+    return filename or f"{stem_name}.wav"
+
+
+def _is_safe_filename(filename: Any) -> bool:
+    """A bare file name: no directories, no traversal, nothing a path join could escape with."""
+    return (
+        isinstance(filename, str)
+        and filename not in ("", ".", "..")
+        and not any(char in filename for char in "/\\:\0")
+    )
+
+
 def _write_stems(stems: Mapping[str, Any], destination: pathlib.Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for key, value in stems.items():
-        if isinstance(value, dict):
-            filename = value.get("filename") or f"{key}.wav"
-            blob = value.get("base64")
-        else:
-            filename = f"{key}.wav"
-            blob = value
+        filename = _stem_filename(key, value)
+        blob = value.get("base64") if isinstance(value, dict) else value
         if not blob:
             continue
         output_path = destination / filename
@@ -76,7 +86,7 @@ def _download_r2_stems(
         if not isinstance(payload, dict):
             continue
         key = payload.get("r2_key")
-        filename = payload.get("filename") or f"{stem_name}.wav"
+        filename = _stem_filename(stem_name, payload)
         if not key:
             continue
         output_path = destination / filename
@@ -322,6 +332,13 @@ def main(
                     valid = isinstance(blob, str) and bool(_decode_base64(blob))
                 except ValueError:
                     valid = False
+            if valid and not _is_safe_filename(_stem_filename(stem_name, value)):
+                typer.secho(
+                    f"Invalid RunPod stem {stem_name!r}: filename must be a plain file name",
+                    err=True,
+                    fg=typer.colors.RED,
+                )
+                raise typer.Exit(code=1)
             if not valid:
                 expected = "an R2 key under this run's output prefix" if using_r2 else "non-empty base64 audio"
                 typer.secho(

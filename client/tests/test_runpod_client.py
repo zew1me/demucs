@@ -431,6 +431,52 @@ class R2FlowTests(unittest.TestCase):
                     else:
                         self.r2.delete_objects.assert_not_called()
 
+    def test_unsafe_stem_filenames_are_rejected_before_anything_is_written(self):
+        encoded = base64.b64encode(b"stem fixture").decode()
+        unsafe = [
+            "../escape.wav",
+            "..",
+            ".",
+            "sub/dir.wav",
+            "..\\escape.wav",
+            "/abs/escape.wav",
+            "C:escape.wav",
+            "nul\0.wav",
+            5,
+            ["x.wav"],
+        ]
+        for filename in unsafe:
+            for use_r2 in [False, True]:
+                with self.subTest(filename=filename, use_r2=use_r2):
+                    self.r2.reset_mock()
+                    if use_r2:
+                        stem = {"filename": filename, "r2_key": f"{self.output_prefix}/bass.wav"}
+                    else:
+                        stem = {"filename": filename, "base64": encoded}
+                    self.response.json.return_value = {
+                        "status": "COMPLETED",
+                        "output": {"status": "success", "stems": {"bass": stem}},
+                    }
+                    result = self.invoke("--r2-cleanup")
+                    self.assertEqual(result.exit_code, 1, result.output)
+                    self.assertIn("plain file name", result.output)
+                    self.r2.download_file.assert_not_called()
+                    self.assertFalse((self.directory / "stems").exists())
+                    self.assertFalse((self.directory.parent / "escape.wav").exists())
+
+    def test_unsafe_stem_names_cannot_choose_the_output_path(self):
+        encoded = base64.b64encode(b"stem fixture").decode()
+        for name in ["../escape", "a/b", "..\\x"]:
+            with self.subTest(name=name):
+                self.response.json.return_value = {
+                    "status": "COMPLETED",
+                    "output": {"status": "success", "stems": {name: encoded}},
+                }
+                result = self.invoke()
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("plain file name", result.output)
+                self.assertFalse((self.directory / "stems").exists())
+
     def test_cleanup_failure_reports_error_and_preserves_run_failure(self):
         self.response.raise_for_status.side_effect = requests.HTTPError("offline")
         self.r2.delete_objects.return_value = {
