@@ -84,6 +84,13 @@ def _download_r2_stems(
         typer.echo(f"downloaded {output_path}")
 
 
+def _is_run_stem_key(key: str, output_prefix: str) -> bool:
+    """Accept only a flat object directly under this run's output prefix."""
+    prefix = f"{output_prefix.strip('/')}/"
+    name = key[len(prefix) :]
+    return key.startswith(prefix) and name not in ("", ".", "..") and "/" not in name
+
+
 def _delete_r2_objects(client: Any, bucket: str, keys: Iterable[str]) -> None:
     objects = [{"Key": key} for key in keys if key]
     if not objects:
@@ -269,7 +276,9 @@ def main(
             response = requests.post(target_url, json={"input": payload}, headers=headers, timeout=timeout)
             response.raise_for_status()
         except requests.RequestException as exc:
-            job_may_be_running = isinstance(exc, requests.Timeout)
+            # Only an HTTP status error proves the request was rejected; a reset or timeout
+            # can happen after RunPod accepted the job, which may still need the input.
+            job_may_be_running = not isinstance(exc, requests.HTTPError)
             typer.secho(f"RunPod request failed: {exc}", err=True, fg=typer.colors.RED)
             raise typer.Exit(code=1) from exc
 
@@ -302,7 +311,11 @@ def main(
         for stem_name, value in stems.items():
             if using_r2:
                 key = value.get("r2_key") if isinstance(value, dict) else None
-                valid = isinstance(key, str) and bool(key.strip())
+                valid = (
+                    isinstance(key, str)
+                    and bool(key.strip())
+                    and (output_prefix is None or _is_run_stem_key(key, output_prefix))
+                )
             else:
                 blob = value.get("base64") if isinstance(value, dict) else value
                 try:
@@ -310,7 +323,7 @@ def main(
                 except ValueError:
                     valid = False
             if not valid:
-                expected = "a non-empty R2 key" if using_r2 else "non-empty base64 audio"
+                expected = "an R2 key under this run's output prefix" if using_r2 else "non-empty base64 audio"
                 typer.secho(
                     f"Invalid RunPod stem {stem_name!r}: expected {expected}",
                     err=True,

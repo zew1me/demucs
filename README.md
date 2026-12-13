@@ -74,7 +74,7 @@ Run the offline analysis tests with `uv run python -m unittest discover -s clien
 Key files:
 
 - `Dockerfile` – installs CUDA-enabled PyTorch 2.4.1/torchaudio 2.4.1, Demucs, ffmpeg, and the RunPod SDK.
-- `handler.py` – downloads the audio (URL or base64), runs `demucs --name <model> --shifts --overlap`, base64-encodes the stems, and returns them.
+- `handler.py` – reads the audio (base64 or an R2 object), runs `demucs --name <model> --shifts --overlap`, base64-encodes the stems, and returns them.
 - `runpod.yaml` – instructs RunPod to launch `handler.py` and call its `handler` function.
 
 Build/test locally:
@@ -125,6 +125,10 @@ curl -X POST \
 You can reuse the same payload for local smoke tests by placing it into
 `runpod-worker/test_input.json` before running `docker run --rm -e RUNPOD_TEST=1 demucs-worker`.
 If you prefer to avoid base64 payloads, use the Cloudflare R2 transfer mode below.
+
+> **Breaking change:** the worker no longer accepts `audio_url`. A request with only `audio_url`
+> returns `Provide 'audio_base64' or r2.input_key`. Send `audio_base64`, or upload the file to R2
+> and pass `r2.input_key` instead.
 
 ## RunPod client (`client/`)
 
@@ -180,9 +184,11 @@ RUNPOD_R2_SECRET_ACCESS_KEY=... \
 ```
 
 The worker responds with `r2_output` metadata (bucket + prefix). The client uses its local
-credentials to download the stems. `--r2-cleanup` deletes the uploaded input on a failed request
-or worker response, and deletes the input plus downloaded stems after success. With
-`--no-r2-download --r2-cleanup`, only the input is deleted; stem objects remain in R2.
+credentials to download the stems, and only accepts stem keys directly under this run's output
+prefix. `--r2-cleanup` deletes the uploaded input on a failed worker response or HTTP error, and
+deletes the input plus downloaded stems after success. If the request ends in a timeout or
+connection error, or the job is not in a final state, the input is kept because the job may still
+need it. With `--no-r2-download --r2-cleanup`, only the input is deleted; stem objects remain in R2.
 
 ## Next steps
 

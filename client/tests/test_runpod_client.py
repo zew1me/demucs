@@ -106,10 +106,13 @@ class R2FlowTests(unittest.TestCase):
         self.input_path.write_bytes(b"audio fixture")
         self.r2 = Mock()
         self.r2.delete_objects.return_value = {}
+        run_id = uuid.UUID(int=1)
+        self.stack.enter_context(patch.object(client.uuid, "uuid4", return_value=run_id))
+        self.output_prefix = f"runpod-demucs/{run_id.hex}/stems"
         self.stems = {
             "vocals": {
                 "filename": "vocals.wav",
-                "r2_key": "runpod-demucs/run/stems/vocals.wav",
+                "r2_key": f"{self.output_prefix}/vocals.wav",
             }
         }
         self.response = Mock()
@@ -289,7 +292,6 @@ class R2FlowTests(unittest.TestCase):
 
     def test_failure_cleanup_is_opt_in(self):
         cases = [
-            (requests.ConnectionError("offline"), None, None),
             (None, requests.HTTPError("bad gateway"), None),
             (None, None, {"status": "FAILED", "output": {"error": "failed"}}),
             (
@@ -330,6 +332,8 @@ class R2FlowTests(unittest.TestCase):
     def test_in_flight_job_keeps_input_even_with_cleanup(self):
         cases = [
             (requests.Timeout("timed out"), None),
+            (requests.ConnectionError("connection reset"), None),
+            (requests.exceptions.ChunkedEncodingError("dropped"), None),
             (None, {"status": "IN_QUEUE"}),
             (None, {"status": "IN_PROGRESS", "output": {}}),
             (None, {"status": "SOME_NEW_STATE"}),
@@ -397,8 +401,38 @@ class R2FlowTests(unittest.TestCase):
             (self.directory / "stems" / "vocals.wav").read_bytes(), b"stem fixture"
         )
 
+    def test_stem_keys_outside_this_runs_prefix_are_rejected(self):
+        outside = [
+            "other-user/private/song.wav",
+            "runpod-demucs/someone-else/stems/vocals.wav",
+            f"{self.output_prefix}/../input/song.wav",
+            f"{self.output_prefix}/nested/vocals.wav",
+            f"{self.output_prefix}/..",
+            f"{self.output_prefix}/",
+            f"{self.output_prefix}x/vocals.wav",
+        ]
+        for key in outside:
+            for cleanup in [False, True]:
+                with self.subTest(key=key, cleanup=cleanup):
+                    self.r2.reset_mock()
+                    stems = {**self.stems, "bass": {"r2_key": key}}
+                    self.response.json.return_value = {
+                        "status": "COMPLETED",
+                        "output": {"status": "success", "stems": stems},
+                    }
+                    result = self.invoke(*(["--r2-cleanup"] if cleanup else []))
+                    self.assertEqual(result.exit_code, 1, result.output)
+                    self.assertIn("output prefix", result.output)
+                    self.r2.download_file.assert_not_called()
+                    if cleanup:
+                        self.assertEqual(
+                            self.deleted_keys(), [self.r2.upload_file.call_args.args[2]]
+                        )
+                    else:
+                        self.r2.delete_objects.assert_not_called()
+
     def test_cleanup_failure_reports_error_and_preserves_run_failure(self):
-        self.post.side_effect = requests.ConnectionError("offline")
+        self.response.raise_for_status.side_effect = requests.HTTPError("offline")
         self.r2.delete_objects.return_value = {
             "Errors": [{"Key": "input", "Code": "AccessDenied"}]
         }
