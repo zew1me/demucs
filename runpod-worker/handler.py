@@ -57,11 +57,30 @@ def _upload_stems_to_r2(
 ) -> Dict[str, Dict[str, str]]:
     stems: Dict[str, Dict[str, str]] = {}
     prefix = output_prefix.strip("/")
-    for wav_file in stems_dir.glob("*.wav"):
-        key = f"{prefix}/{wav_file.name}"
-        client.upload_file(str(wav_file), bucket, key, ExtraArgs={"ContentType": "audio/wav"})
-        stems[wav_file.stem] = {"filename": wav_file.name, "r2_key": key}
+    try:
+        for wav_file in stems_dir.glob("*.wav"):
+            key = f"{prefix}/{wav_file.name}"
+            client.upload_file(str(wav_file), bucket, key, ExtraArgs={"ContentType": "audio/wav"})
+            stems[wav_file.stem] = {"filename": wav_file.name, "r2_key": key}
+    except Exception:
+        _rollback_uploaded_stems(client, bucket, stems)
+        raise
     return stems
+
+
+def _rollback_uploaded_stems(
+    client: Any, bucket: str, stems: Dict[str, Dict[str, str]]
+) -> None:
+    """Best-effort delete of stems uploaded before a later upload failed."""
+    if not stems:
+        return
+    try:
+        client.delete_objects(
+            Bucket=bucket,
+            Delete={"Objects": [{"Key": stem["r2_key"]} for stem in stems.values()]},
+        )
+    except Exception:  # keep the original upload failure as the reported error
+        pass
 
 
 def _find_stems_dir(out_root: pathlib.Path, model_name: str) -> pathlib.Path:

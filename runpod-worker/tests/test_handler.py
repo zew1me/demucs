@@ -151,6 +151,62 @@ class WorkerR2Tests(unittest.TestCase):
         )
         self.assertNotIn("worker-secret", str(response))
 
+    def test_failed_stem_upload_rolls_back_earlier_uploads(self):
+        def run_two_stems(command, **kwargs):
+            self.run_demucs(command, **kwargs)
+            root = pathlib.Path(command[command.index("--out") + 1])
+            model = command[command.index("--name") + 1]
+            (root / model / "audio_file" / "drums.wav").write_bytes(b"stem fixture")
+
+        r2 = Mock()
+        r2.download_file.side_effect = lambda bucket, key, path: pathlib.Path(
+            path
+        ).write_bytes(b"audio fixture")
+        uploads = []
+
+        def upload(path, bucket, key, **kwargs):
+            if uploads:
+                raise RuntimeError("upload boom")
+            uploads.append(key)
+
+        r2.upload_file.side_effect = upload
+        with patch.object(worker.boto3, "client", return_value=r2), patch.object(
+            worker.subprocess, "run", side_effect=run_two_stems
+        ):
+            response = worker.handler({"input": {"r2": JOB_R2}})
+        self.assertEqual(response["status"], "error")
+        self.assertIn("upload boom", response["error"])
+        deleted = r2.delete_objects.call_args.kwargs
+        self.assertEqual(deleted["Bucket"], "worker-bucket")
+        self.assertEqual(deleted["Delete"]["Objects"], [{"Key": uploads[0]}])
+
+    def test_rollback_failure_does_not_mask_upload_error(self):
+        def run_two_stems(command, **kwargs):
+            self.run_demucs(command, **kwargs)
+            root = pathlib.Path(command[command.index("--out") + 1])
+            model = command[command.index("--name") + 1]
+            (root / model / "audio_file" / "drums.wav").write_bytes(b"stem fixture")
+
+        r2 = Mock()
+        r2.download_file.side_effect = lambda bucket, key, path: pathlib.Path(
+            path
+        ).write_bytes(b"audio fixture")
+        calls = []
+
+        def upload(path, bucket, key, **kwargs):
+            if calls:
+                raise RuntimeError("upload boom")
+            calls.append(key)
+
+        r2.upload_file.side_effect = upload
+        r2.delete_objects.side_effect = RuntimeError("delete boom")
+        with patch.object(worker.boto3, "client", return_value=r2), patch.object(
+            worker.subprocess, "run", side_effect=run_two_stems
+        ):
+            response = worker.handler({"input": {"r2": JOB_R2}})
+        self.assertEqual(response["status"], "error")
+        self.assertIn("upload boom", response["error"])
+
     def test_base64_flow_needs_no_r2_configuration(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(
             worker.subprocess, "run", side_effect=self.run_demucs
