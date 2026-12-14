@@ -173,6 +173,11 @@ permitted prefix. Each client run appends a fresh UUID to its base prefix. The w
 keys outside its permitted prefix and job-supplied endpoint, bucket, region, or credentials.
 Deploy the updated client and worker together; older credential-bearing jobs are rejected.
 
+If you call the worker directly instead of using the CLI, send `r2.input_key` and `r2.output_prefix`
+and make `output_prefix` unique for every run. The worker does not check for existing objects, so a
+reused prefix overwrites earlier stems, and if an upload fails the worker deletes the keys it
+attempted under that prefix, which can include a stem from an earlier run.
+
 ```bash
 RUNPOD_API_KEY=rp_sk_... RUNPOD_ENDPOINT_ID=8cw1xzsn9rmbti \
 RUNPOD_R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
