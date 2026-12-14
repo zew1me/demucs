@@ -1,4 +1,5 @@
 import base64
+import logging
 import os
 import pathlib
 import subprocess
@@ -12,6 +13,8 @@ try:
     import runpod  # type: ignore[import]
 except ModuleNotFoundError:  # pragma: no cover - runpod only exists in the worker image
     runpod = cast(Any, None)
+
+logger = logging.getLogger(__name__)
 
 INPUT_KEY_FILE = "audio_file.wav"
 DEFAULT_MODEL = "htdemucs_ft"
@@ -56,31 +59,46 @@ def _upload_stems_to_r2(
     client: Any, bucket: str, output_prefix: str, stems_dir: pathlib.Path
 ) -> Dict[str, Dict[str, str]]:
     stems: Dict[str, Dict[str, str]] = {}
+    attempted: list[str] = []
     prefix = output_prefix.strip("/")
     try:
         for wav_file in stems_dir.glob("*.wav"):
             key = f"{prefix}/{wav_file.name}"
+            # Record before uploading: R2 may commit the object and then lose the response.
+            attempted.append(key)
             client.upload_file(str(wav_file), bucket, key, ExtraArgs={"ContentType": "audio/wav"})
             stems[wav_file.stem] = {"filename": wav_file.name, "r2_key": key}
     except Exception:
-        _rollback_uploaded_stems(client, bucket, stems)
+        _rollback_uploaded_stems(client, bucket, attempted)
         raise
     return stems
 
 
-def _rollback_uploaded_stems(
-    client: Any, bucket: str, stems: Dict[str, Dict[str, str]]
-) -> None:
-    """Best-effort delete of stems uploaded before a later upload failed."""
-    if not stems:
+def _rollback_uploaded_stems(client: Any, bucket: str, keys: list[str]) -> None:
+    """Best-effort delete of stems written before a later upload failed.
+
+    Never raises: the caller re-raises the original upload error. Failures are logged
+    so leftover objects can be found.
+    """
+    if not keys:
         return
     try:
-        client.delete_objects(
+        response = client.delete_objects(
             Bucket=bucket,
-            Delete={"Objects": [{"Key": stem["r2_key"]} for stem in stems.values()]},
+            Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
         )
-    except Exception:  # keep the original upload failure as the reported error
-        pass
+    except Exception:
+        logger.exception("R2 rollback failed; stem objects may remain in %s: %s", bucket, keys)
+        return
+    errors = response.get("Errors") if isinstance(response, dict) else None
+    for error in errors or []:
+        logger.error(
+            "R2 rollback could not delete %s/%s: %s %s",
+            bucket,
+            error.get("Key"),
+            error.get("Code"),
+            error.get("Message"),
+        )
 
 
 def _find_stems_dir(out_root: pathlib.Path, model_name: str) -> pathlib.Path:

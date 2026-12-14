@@ -151,7 +151,9 @@ class WorkerR2Tests(unittest.TestCase):
         )
         self.assertNotIn("worker-secret", str(response))
 
-    def test_failed_stem_upload_rolls_back_earlier_uploads(self):
+    def failing_second_upload(self, delete_result=None, delete_error=None):
+        """Run the handler with two stems where the second upload raises after being attempted."""
+
         def run_two_stems(command, **kwargs):
             self.run_demucs(command, **kwargs)
             root = pathlib.Path(command[command.index("--out") + 1])
@@ -162,50 +164,48 @@ class WorkerR2Tests(unittest.TestCase):
         r2.download_file.side_effect = lambda bucket, key, path: pathlib.Path(
             path
         ).write_bytes(b"audio fixture")
-        uploads = []
+        attempted = []
 
         def upload(path, bucket, key, **kwargs):
-            if uploads:
+            attempted.append(key)
+            if len(attempted) == 2:
                 raise RuntimeError("upload boom")
-            uploads.append(key)
 
         r2.upload_file.side_effect = upload
+        r2.delete_objects.return_value = delete_result if delete_result is not None else {}
+        if delete_error:
+            r2.delete_objects.side_effect = delete_error
         with patch.object(worker.boto3, "client", return_value=r2), patch.object(
             worker.subprocess, "run", side_effect=run_two_stems
         ):
             response = worker.handler({"input": {"r2": JOB_R2}})
+        return r2, attempted, response
+
+    def test_failed_stem_upload_rolls_back_uploaded_and_attempted_stems(self):
+        r2, attempted, response = self.failing_second_upload()
         self.assertEqual(response["status"], "error")
         self.assertIn("upload boom", response["error"])
         deleted = r2.delete_objects.call_args.kwargs
         self.assertEqual(deleted["Bucket"], "worker-bucket")
-        self.assertEqual(deleted["Delete"]["Objects"], [{"Key": uploads[0]}])
+        # The failing upload's key is included: R2 may have committed it before the error.
+        self.assertEqual(deleted["Delete"]["Objects"], [{"Key": key} for key in attempted])
+        self.assertEqual(len(attempted), 2)
 
-    def test_rollback_failure_does_not_mask_upload_error(self):
-        def run_two_stems(command, **kwargs):
-            self.run_demucs(command, **kwargs)
-            root = pathlib.Path(command[command.index("--out") + 1])
-            model = command[command.index("--name") + 1]
-            (root / model / "audio_file" / "drums.wav").write_bytes(b"stem fixture")
-
-        r2 = Mock()
-        r2.download_file.side_effect = lambda bucket, key, path: pathlib.Path(
-            path
-        ).write_bytes(b"audio fixture")
-        calls = []
-
-        def upload(path, bucket, key, **kwargs):
-            if calls:
-                raise RuntimeError("upload boom")
-            calls.append(key)
-
-        r2.upload_file.side_effect = upload
-        r2.delete_objects.side_effect = RuntimeError("delete boom")
-        with patch.object(worker.boto3, "client", return_value=r2), patch.object(
-            worker.subprocess, "run", side_effect=run_two_stems
-        ):
-            response = worker.handler({"input": {"r2": JOB_R2}})
+    def test_rollback_failure_is_logged_and_does_not_mask_upload_error(self):
+        with self.assertLogs(worker.logger, level="ERROR") as logs:
+            _, _, response = self.failing_second_upload(delete_error=RuntimeError("delete boom"))
         self.assertEqual(response["status"], "error")
         self.assertIn("upload boom", response["error"])
+        self.assertIn("rollback failed", "\n".join(logs.output))
+        self.assertIn("delete boom", "\n".join(logs.output))
+
+    def test_rollback_per_key_errors_are_logged(self):
+        result = {"Errors": [{"Key": "k", "Code": "AccessDenied", "Message": "nope"}]}
+        with self.assertLogs(worker.logger, level="ERROR") as logs:
+            _, _, response = self.failing_second_upload(delete_result=result)
+        self.assertEqual(response["status"], "error")
+        self.assertIn("upload boom", response["error"])
+        self.assertIn("AccessDenied", "\n".join(logs.output))
 
     def test_base64_flow_needs_no_r2_configuration(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(
