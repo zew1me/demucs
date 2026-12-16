@@ -74,7 +74,7 @@ Run the offline analysis tests with `uv run python -m unittest discover -s clien
 Key files:
 
 - `Dockerfile` – installs CUDA-enabled PyTorch 2.4.1/torchaudio 2.4.1, Demucs, ffmpeg, and the RunPod SDK.
-- `handler.py` – downloads the audio (URL or base64), runs `demucs --name <model> --shifts --overlap`, base64-encodes the stems, and returns them.
+- `handler.py` – reads the audio (base64 or an R2 object), runs `demucs --name <model> --shifts --overlap`, base64-encodes the stems, and returns them.
 - `runpod.yaml` – instructs RunPod to launch `handler.py` and call its `handler` function.
 
 Build/test locally:
@@ -124,7 +124,11 @@ curl -X POST \
 
 You can reuse the same payload for local smoke tests by placing it into
 `runpod-worker/test_input.json` before running `docker run --rm -e RUNPOD_TEST=1 demucs-worker`.
-If you prefer URLs, swap in `audio_url` instead of uploading the blob.
+If you prefer to avoid base64 payloads, use the Cloudflare R2 transfer mode below.
+
+> **Breaking change:** the worker no longer accepts `audio_url`. A request with only `audio_url`
+> returns `Provide 'audio_base64' or r2.input_key`. Send `audio_base64`, or upload the file to R2
+> and pass `r2.input_key` instead.
 
 ## RunPod client (`client/`)
 
@@ -151,8 +155,48 @@ Configuration is powered by [Dynaconf](https://www.dynaconf.com/), so the CLI wi
 files automatically. The Typer-powered interface mirrors those knobs as flags if you prefer to pass
 them explicitly.
 
+### Cloudflare R2 transfer mode
+
+The CLI can upload inputs to Cloudflare R2, send object keys to the worker, and then download
+stems back locally. Provide client R2 credentials as flags or environment variables with the
+`RUNPOD_` prefix (for example `RUNPOD_R2_ENDPOINT`). Credentials are never included in job payloads.
+
+Configure these secrets on the **worker** before using R2 mode:
+
+- `RUNPOD_R2_ENDPOINT`, `RUNPOD_R2_BUCKET`, `RUNPOD_R2_ACCESS_KEY_ID`, `RUNPOD_R2_SECRET_ACCESS_KEY`
+- Optional `RUNPOD_R2_REGION` (default: `auto`)
+- `RUNPOD_R2_PREFIX`: permitted base key prefix (default: `runpod-demucs`; must not be empty)
+
+The client and worker must use the same endpoint and bucket, with credentials permitting the
+required reads and writes. Set the client's `--r2-prefix` or `RUNPOD_R2_PREFIX` within the worker's
+permitted prefix. Each client run appends a fresh UUID to its base prefix. The worker rejects
+keys outside its permitted prefix and job-supplied endpoint, bucket, region, or credentials.
+Deploy the updated client and worker together; older credential-bearing jobs are rejected.
+
+If you call the worker directly instead of using the CLI, send `r2.input_key` and `r2.output_prefix`
+and make `output_prefix` unique for every run. The worker does not check for existing objects, so a
+reused prefix overwrites earlier stems, and if an upload fails the worker deletes the keys it
+attempted under that prefix, which can include a stem from an earlier run.
+
+```bash
+RUNPOD_API_KEY=rp_sk_... RUNPOD_ENDPOINT_ID=8cw1xzsn9rmbti \
+RUNPOD_R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com \
+RUNPOD_R2_BUCKET=demucs-stems \
+RUNPOD_R2_ACCESS_KEY_ID=... \
+RUNPOD_R2_SECRET_ACCESS_KEY=... \
+  uv run runpod-demucs --input-file ~/Downloads/song.wav --save-dir stems \
+  --r2-download --r2-cleanup
+```
+
+The worker responds with `r2_output` metadata (bucket + prefix). The client uses its local
+credentials to download the stems, and only accepts stem keys directly under this run's output
+prefix. `--r2-cleanup` deletes the uploaded input on a failed worker response or HTTP error, and
+deletes the input plus downloaded stems after success. If the request ends in a timeout or
+connection error, or the job is not in a final state, the input is kept because the job may still
+need it. With `--no-r2-download --r2-cleanup`, only the input is deleted; stem objects remain in R2.
+
 ## Next steps
 
-- Adjust `runpod-worker/handler.py` if you need to push stems to cloud storage instead of returning base64.
+- Adjust `runpod-worker/handler.py` if you need to push stems to other cloud storage instead of R2.
 - Extend the `client` package with polling for async runs or integrations with DAWs.
 - Keep `AGENTS.md` in sync with any new workflows so future contributors know which directory to touch.
