@@ -46,3 +46,7 @@ jobs:
 
       - name: Test audio analysis
         run: uv run --locked python -m unittest discover -s client/tests
+
+      - name: Test RunPod worker
+        # Offline: R2 scope checks, rollback and base64 flow, with storage and demucs mocked.
+        run: uv run --locked python -m unittest discover -s runpod-worker/tests
