@@ -44,7 +44,8 @@ jobs:
       - name: Run pre-commit
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
 
-      - name: Test audio analysis
+      - name: Test client
+        # Offline: demucs-analyze on synthetic audio, runpod-demucs with the RunPod API and R2 mocked.
         run: uv run --locked python -m unittest discover -s client/tests
 
       - name: Test RunPod worker
