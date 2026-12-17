@@ -67,7 +67,7 @@ and is `null` when the accents do not distinguish a phase. Key and tempo can
 also be unknown (`null`), and tempo can be estimated at half or double time.
 Audition the suggested beat against the DAW grid before warping or moving stems.
 
-Run the offline analysis tests with `uv run python -m unittest discover -s client/tests`.
+Run the offline client tests (analysis on synthetic audio, plus the RunPod client with the API and R2 mocked) with `uv run python -m unittest discover -s client/tests`.
 
 ## RunPod serverless worker (`runpod-worker/`)
 

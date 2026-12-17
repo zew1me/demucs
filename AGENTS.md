@@ -37,7 +37,7 @@ Use the `uv` CLI (`uv add`, `uv remove`, `uv lock`, etc.) to modify dependencies
 ## Testing Guidelines
 - `local-run/`: use a short WAV inside `~/Downloads/` and confirm four stems populate `local-run/separations/<timestamp>/htdemucs/...`.
 - `runpod-worker/`: `runpod-worker/tests/test_handler.py` covers the handler's R2 and base64 paths offline with the stdlib `unittest` runner that CI uses; add cases there when the handler changes. `docker run` should still finish without stack traces before cutting a release.
-- `client/`: add unit tests under `client/tests/` as the CLI grows; follow `test_<module>.py` naming and the stdlib `unittest` runner that CI uses. `test_analyze.py` covers `demucs-analyze` with synthetic audio. Code without tests, such as the RunPod calls in `runpod_client.py`, still needs a run against a staging endpoint, with the exact command in the PR description.
+- `client/`: add unit tests under `client/tests/` as the CLI grows; follow `test_<module>.py` naming and the stdlib `unittest` runner that CI uses. `test_analyze.py` covers `demucs-analyze` with synthetic audio, and `test_runpod_client.py` covers `runpod-demucs` with the RunPod API and R2 mocked. Those mocks don't exercise the real services, so a change to the RunPod or R2 calls still needs a run against a staging endpoint, with the exact command in the PR description.
 - Keep fixtures under 10 seconds of audio to keep CI quick if automated tests are added later.
 
 ## Commit & Pull Request Guidelines
