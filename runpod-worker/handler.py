@@ -153,8 +153,12 @@ def handler(event: Dict[str, Any]) -> Dict[str, Any]:
     audio_b64 = audio_b64_raw if isinstance(audio_b64_raw, str) else None
     r2_config, r2_error = _normalize_r2_config(inputs.get("r2"))
     model_name = inputs.get("model_name", DEFAULT_MODEL)
-    shifts = int(inputs.get("shifts", DEFAULT_SHIFTS))
-    overlap = float(inputs.get("overlap", DEFAULT_OVERLAP))
+    try:
+        shifts = int(inputs.get("shifts", DEFAULT_SHIFTS))
+        overlap = float(inputs.get("overlap", DEFAULT_OVERLAP))
+    except (TypeError, ValueError, OverflowError):
+        # Report bad job input in the handler's own error shape instead of crashing the job.
+        return {"status": "error", "error": "'shifts' must be an integer and 'overlap' a number"}
 
     if r2_error:
         return {"status": "error", "error": r2_error}

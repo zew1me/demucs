@@ -207,6 +207,26 @@ class WorkerR2Tests(unittest.TestCase):
         self.assertIn("upload boom", response["error"])
         self.assertIn("AccessDenied", "\n".join(logs.output))
 
+    def test_invalid_shifts_or_overlap_returns_error(self):
+        for field, value in [
+            ("shifts", "four"),
+            ("shifts", None),
+            # JSON 1e999 decodes to infinity, which int() rejects with OverflowError.
+            ("shifts", float("inf")),
+            ("overlap", "quarter"),
+            # A JSON integer literal too large for a float: float() raises OverflowError.
+            ("overlap", 10**400),
+        ]:
+            with self.subTest(field=field, value=value), patch.object(
+                worker.subprocess, "run"
+            ) as run:
+                response = worker.handler(
+                    {"input": {"audio_base64": "AAAA", field: value}}
+                )
+                self.assertEqual(response["status"], "error")
+                self.assertIn("shifts", response["error"])
+                run.assert_not_called()
+
     def test_base64_flow_needs_no_r2_configuration(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(
             worker.subprocess, "run", side_effect=self.run_demucs
