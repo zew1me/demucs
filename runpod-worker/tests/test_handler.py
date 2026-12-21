@@ -214,6 +214,8 @@ class WorkerR2Tests(unittest.TestCase):
             # JSON 1e999 decodes to infinity, which int() rejects with OverflowError.
             ("shifts", float("inf")),
             ("overlap", "quarter"),
+            # A JSON integer literal too large for a float: float() raises OverflowError.
+            ("overlap", 10**400),
         ]:
             with self.subTest(field=field, value=value), patch.object(
                 worker.subprocess, "run"
