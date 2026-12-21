@@ -156,7 +156,7 @@ def handler(event: Dict[str, Any]) -> Dict[str, Any]:
     try:
         shifts = int(inputs.get("shifts", DEFAULT_SHIFTS))
         overlap = float(inputs.get("overlap", DEFAULT_OVERLAP))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         # Report bad job input in the handler's own error shape instead of crashing the job.
         return {"status": "error", "error": "'shifts' must be an integer and 'overlap' a number"}
 

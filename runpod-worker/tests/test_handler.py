@@ -208,7 +208,13 @@ class WorkerR2Tests(unittest.TestCase):
         self.assertIn("AccessDenied", "\n".join(logs.output))
 
     def test_invalid_shifts_or_overlap_returns_error(self):
-        for field, value in [("shifts", "four"), ("shifts", None), ("overlap", "quarter")]:
+        for field, value in [
+            ("shifts", "four"),
+            ("shifts", None),
+            # JSON 1e999 decodes to infinity, which int() rejects with OverflowError.
+            ("shifts", float("inf")),
+            ("overlap", "quarter"),
+        ]:
             with self.subTest(field=field, value=value), patch.object(
                 worker.subprocess, "run"
             ) as run:
